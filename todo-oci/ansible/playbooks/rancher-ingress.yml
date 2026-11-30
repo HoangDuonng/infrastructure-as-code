@@ -1,0 +1,65 @@
+---
+- name: Deploy Cert-Manager, Rancher UI, and Nginx Ingress Controller
+  hosts: masters
+  remote_user: ubuntu
+  become: false
+  vars_files:
+    - "../inventory/group_vars/vault.yml"
+  tasks:
+    - name: Ensure Helm is installed
+      become: true
+      shell: |
+        if ! command -v helm &> /dev/null; then
+          curl -fsSL https://raw.githubusercontent.com/helm/helm/main/scripts/get-helm-3 | bash
+        fi
+
+    - name: Add official Helm repositories
+      shell: |
+        helm repo add jetstack https://charts.jetstack.io
+        helm repo add rancher-stable https://releases.rancher.com/server-charts/stable
+        helm repo add ingress-nginx https://kubernetes.github.io/ingress-nginx
+        helm repo update
+
+    - name: 1. Deploy Cert-Manager
+      shell: |
+        helm upgrade --install cert-manager jetstack/cert-manager \
+          --namespace cert-manager \
+          --create-namespace \
+          --version {{ cert_manager_version }} \
+          --set installCRDs=true \
+          --set startupapicheck.enabled=false \
+          --set webhook.hostNetwork=true \
+          --set webhook.securePort=10260
+
+    - name: Wait for Cert-Manager components to be fully ready
+      shell: |
+        kubectl rollout status deployment/cert-manager -n cert-manager --timeout=120s
+        kubectl rollout status deployment/cert-manager-cainjector -n cert-manager --timeout=120s
+        kubectl rollout status deployment/cert-manager-webhook -n cert-manager --timeout=120s
+
+    - name: 2. Deploy Rancher UI
+      shell: |
+        helm upgrade --install rancher rancher-stable/rancher \
+          --namespace cattle-system \
+          --create-namespace \
+          --set hostname={{ rancher_hostname }} \
+          --set bootstrapPassword={{ rancher_bootstrap_password}} \
+          --set replicas=1 \
+          --set ingress.ingressClassName=nginx \
+          --set ingress.tls.source=rancher \
+          --version {{ rancher_version }} \
+          --wait
+
+    - name: 3. Deploy Nginx Ingress Controller (DaemonSet HostPort)
+      shell: |
+        helm upgrade --install ingress-nginx ingress-nginx/ingress-nginx \
+          --namespace ingress-nginx \
+          --create-namespace \
+          --set controller.hostPort.enabled=true \
+          --set controller.hostPort.ports.http=80 \
+          --set controller.hostPort.ports.https=443 \
+          --set controller.kind=DaemonSet \
+          --set controller.service.type=ClusterIP \
+          --set controller.admissionWebhooks.enabled=false \
+          --set controller.tolerations[0].operator=Exists \
+          --wait

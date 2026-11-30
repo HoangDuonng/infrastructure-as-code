@@ -1,0 +1,40 @@
+# OCID of your compartment (can be your root tenancy OCID from ~/.oci/config)
+compartment_id = "ocid1.tenancy.oc1..aaaaaaaaxxxxxxx"
+
+# Region (default: ap-singapore-1)
+region = "ap-singapore-1"
+
+# Environment
+environment = "dev"
+
+# SSH public key path
+ssh_public_key_path = "../../../../Key/id_rsa.pub"
+
+# --- Master Node: 1 OCPU, 4GB RAM ---
+master_shape         = "VM.Standard3.Flex"
+master_ocpus         = 1
+master_memory_in_gbs = 4
+
+# --- Infra Node: 1 OCPU, 4GB RAM ---
+infra_shape         = "VM.Standard3.Flex"
+infra_ocpus         = 1
+infra_memory_in_gbs = 4
+
+# --- Worker Nodes (3 VMs): 1 OCPU, 2GB RAM mỗi node ---
+worker_shape         = "VM.Standard3.Flex"
+worker_ocpus         = 1
+worker_memory_in_gbs = 2
+worker_count         = 3
+
+# Boot volume size (GB) cho mỗi VM
+boot_volume_size_in_gbs = 50
+
+# --- OCIR Settings ---
+is_ocir_public = true
+
+# --- OCI MySQL Database Service (MDS) ---
+enable_mysql_service = true
+mysql_shape_name     = "MySQL.2"
+mysql_admin_username = "todouser"
+mysql_admin_password = "ReplaceWithYourPassword123!"
+mysql_is_ha          = false

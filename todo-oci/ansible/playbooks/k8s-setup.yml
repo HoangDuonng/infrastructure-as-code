@@ -3,6 +3,15 @@
   hosts: k8s_cluster
   become: true
   tasks:
+    - name: Configure host firewall for Kubernetes
+      ansible.builtin.template:
+        src: ../templates/iptables_rules_v4.j2
+        dest: /etc/iptables/rules.v4
+        owner: root
+        group: root
+        mode: '0644'
+      notify: Apply iptables rules via netfilter-persistent
+
     - name: Disable swap immediately
       command: swapoff -a
       changed_when: false
@@ -66,8 +75,9 @@
         mode: "0755"
 
     - name: Generate default containerd config
-      shell: containerd config default > /etc/containerd/config.toml
-      changed_when: true
+      ansible.builtin.shell: containerd config default > /etc/containerd/config.toml
+      args:
+        creates: /etc/containerd/config.toml
 
     - name: Configure containerd to use SystemdCgroup
       replace:
@@ -84,14 +94,13 @@
 
     - name: Download Kubernetes apt keyring
       get_url:
-        url: https://pkgs.k8s.io/core:/stable:/v1.35/deb/Release.key
+        url: "https://pkgs.k8s.io/core:/stable:/v{{ k8s_version }}/deb/Release.key"
         dest: /etc/apt/keyrings/kubernetes-apt-keyring.asc
         mode: "0644"
-        force: yes
 
     - name: Add Kubernetes apt repository
       apt_repository:
-        repo: "deb [signed-by=/etc/apt/keyrings/kubernetes-apt-keyring.asc] https://pkgs.k8s.io/core:/stable:/v1.35/deb/ /"
+        repo: "deb [signed-by=/etc/apt/keyrings/kubernetes-apt-keyring.asc] https://pkgs.k8s.io/core:/stable:/v{{ k8s_version }}/deb/ /"
         state: present
         filename: kubernetes
 
@@ -120,6 +129,9 @@
       service:
         name: kubelet
         state: restarted
+
+    - name: Apply iptables rules via netfilter-persistent
+      ansible.builtin.command: /usr/sbin/netfilter-persistent reload
 
 - name: Bootstrap Kubernetes Master Node
   hosts: masters
@@ -167,10 +179,19 @@
       shell: |
         kubectl apply -f https://raw.githubusercontent.com/projectcalico/calico/v3.32.1/manifests/tigera-operator.yaml
         kubectl rollout status deployment/tigera-operator -n tigera-operator --timeout=180s
+        for i in $(seq 1 90); do
+          kubectl get crd installations.operator.tigera.io >/dev/null 2>&1 && break
+          sleep 2
+        done
+        kubectl get crd installations.operator.tigera.io
         kubectl wait --for condition=established --timeout=180s crd/installations.operator.tigera.io
         kubectl apply -f https://raw.githubusercontent.com/projectcalico/calico/v3.32.1/manifests/custom-resources.yaml
+        for i in $(seq 1 90); do
+          kubectl get installation default >/dev/null 2>&1 && break
+          sleep 2
+        done
         sleep 5
-        kubectl patch installation default --type=merge -p '{"spec":{"calicoNetwork":{"nodeAddressAutodetectionV4":{"cidrs":["10.0.0.0/16"]},"ipPools":[{"blockSize":26,"cidr":"192.168.0.0/16","encapsulation":"VXLAN","name":"default-ipv4-ippool","natOutgoing":"Enabled","nodeSelector":"all()"}]}}}'
+        kubectl patch installation default --type=merge -p '{"spec":{"calicoNetwork":{"nodeAddressAutodetectionV4":{"cidrs":["{{ vcn_cidr }}"]},"ipPools":[{"blockSize":26,"cidr":"{{ pod_network_cidr }}","encapsulation":"VXLAN","name":"default-ipv4-ippool","natOutgoing":"Enabled","nodeSelector":"all()"}]}}}'
       when: calico_check.rc != 0
 
     - name: Check if Local Path StorageClass is installed
@@ -206,5 +227,5 @@
       register: kubelet_init
 
     - name: Join Kubernetes cluster
-      command: "{{ hostvars['todo-master']['join_command'] }}"
+      command: "{{ hostvars[groups['masters'][0]]['join_command'] }}"
       when: not kubelet_init.stat.exists

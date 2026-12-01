@@ -2,13 +2,24 @@
 k8s_version: "1.35"
 pod_network_cidr: "192.168.0.0/16"
 
-# GCP & Environment Configuration
-gcp_project_id: "todo-devops-500719"
-gcp_region: "asia-southeast1"
-environment: "dev"
-gcp_sa_email: "external-secrets-sa-{{ environment }}@{{ gcp_project_id }}.iam.gserviceaccount.com"
+# OCI / Environment Configuration
+env_name: "dev"
+oci_region: "ap-singapore-1"
+vcn_cidr: "10.0.0.0/16"
+infra_node_name: "todo-infra-vnic-dev"
+master_public_ip: "161.118.225.215"
+infra_public_ip: "168.107.85.101"
+mysql_private_ip: "10.0.1.163"
+ocir_namespace: "axdl687u3fuw"
+external_secrets_chart_version: "2.15.0"
+external_secrets_image: "ghcr.io/external-secrets/external-secrets:v2.15.0"
+ocir_repositories:
+  auth-service: "todo-dev/auth-service"
+  profile-service: "todo-dev/profile-service"
+  task-service: "todo-dev/task-service"
+  todo-fe: "todo-dev/todo-fe"
 
 # Rancher Configuration
-rancher_hostname: "rancher.{{ ansible_host }}.sslip.io"
+rancher_hostname: "rancher.{{ master_public_ip }}.sslip.io"
 rancher_version: "v2.14.3"
 cert_manager_version: "v1.21.0"

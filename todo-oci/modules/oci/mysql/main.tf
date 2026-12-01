@@ -19,9 +19,15 @@ resource "oci_mysql_mysql_db_system" "this" {
   port                    = 3306
   port_x                  = 33060
 
+  # Oracle recommends enabling automatic backups and retaining them on delete.
+  backup_policy {
+    is_enabled        = true
+    retention_in_days = 7
+  }
+
   deletion_policy {
-    automatic_backup_retention = "DELETE"
-    final_backup               = "SKIP_FINAL_BACKUP"
+    automatic_backup_retention = "RETAIN"
+    final_backup               = "REQUIRE_FINAL_BACKUP"
     is_delete_protected        = false
   }
 }

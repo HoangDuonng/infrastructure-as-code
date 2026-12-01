@@ -1,11 +1,20 @@
 [masters]
-todo-master ansible_host=YOUR_MASTER_PUBLIC_IP private_ip=10.0.0.2
+todo-master ansible_host=YOUR_MASTER_PUBLIC_IP private_ip=10.0.1.60
+
+[infra_nodes]
+todo-infra ansible_host=YOUR_INFRA_PUBLIC_IP private_ip=10.0.1.178
 
 [workers]
-todo-worker-1 ansible_host=YOUR_WORKER1_PUBLIC_IP private_ip=10.0.0.3
-todo-worker-2 ansible_host=YOUR_WORKER2_PUBLIC_IP private_ip=10.0.0.4
-todo-worker-3 ansible_host=YOUR_WORKER3_PUBLIC_IP private_ip=10.0.0.5
+todo-worker-1 ansible_host=YOUR_WORKER1_PUBLIC_IP private_ip=10.0.1.202
+todo-worker-2 ansible_host=YOUR_WORKER2_PUBLIC_IP private_ip=10.0.1.167
+todo-worker-3 ansible_host=YOUR_WORKER3_PUBLIC_IP private_ip=10.0.1.141
 
 [k8s_cluster:children]
 masters
+infra_nodes
 workers
+
+# Local-only file (gitignored). Keep credentials out of version control:
+# [all:vars]
+# ansible_private_key_file = /absolute/path/to/your/private_key
+# ansible_ssh_common_args = -o StrictHostKeyChecking=accept-new

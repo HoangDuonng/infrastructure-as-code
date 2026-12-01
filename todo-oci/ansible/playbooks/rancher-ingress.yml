@@ -25,7 +25,7 @@
         helm upgrade --install cert-manager jetstack/cert-manager \
           --namespace cert-manager \
           --create-namespace \
-          --version {{ cert_manager_version }} \
+          --version "{{ cert_manager_version }}" \
           --set installCRDs=true \
           --set startupapicheck.enabled=false \
           --set webhook.hostNetwork=true \
@@ -37,18 +37,33 @@
         kubectl rollout status deployment/cert-manager-cainjector -n cert-manager --timeout=120s
         kubectl rollout status deployment/cert-manager-webhook -n cert-manager --timeout=120s
 
+    - name: Write Rancher bootstrap values file
+      ansible.builtin.copy:
+        dest: /tmp/rancher-bootstrap-values.yaml
+        content: |
+          bootstrapPassword: {{ rancher_bootstrap_password }}
+        mode: '0600'
+      no_log: true
+
     - name: 2. Deploy Rancher UI
       shell: |
         helm upgrade --install rancher rancher-stable/rancher \
           --namespace cattle-system \
           --create-namespace \
           --set hostname={{ rancher_hostname }} \
-          --set bootstrapPassword={{ rancher_bootstrap_password}} \
+          --values /tmp/rancher-bootstrap-values.yaml \
           --set replicas=1 \
           --set ingress.ingressClassName=nginx \
           --set ingress.tls.source=rancher \
-          --version {{ rancher_version }} \
+          --version "{{ rancher_version }}" \
           --wait
+      no_log: true
+
+    - name: Remove Rancher bootstrap values file
+      ansible.builtin.file:
+        path: /tmp/rancher-bootstrap-values.yaml
+        state: absent
+      no_log: true
 
     - name: 3. Deploy Nginx Ingress Controller (DaemonSet HostPort)
       shell: |

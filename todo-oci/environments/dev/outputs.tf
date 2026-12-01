@@ -29,10 +29,10 @@ output "ocir_repositories" {
 }
 
 output "ssh_commands" {
-  description = "SSH Commands to connect to instances"
+  description = "SSH commands to connect to instances (supply your own -i key path)"
   value = {
-    master  = "ssh -i ../../../../Key/id_rsa ubuntu@${module.compute.master_public_ip}"
-    infra   = "ssh -i ../../../../Key/id_rsa ubuntu@${module.compute.infra_public_ip}"
-    workers = [for ip in module.compute.worker_public_ips : "ssh -i ../../../../Key/id_rsa ubuntu@${ip}"]
+    master  = "ssh ubuntu@${module.compute.master_public_ip}"
+    infra   = "ssh ubuntu@${module.compute.infra_public_ip}"
+    workers = [for ip in module.compute.worker_public_ips : "ssh ubuntu@${ip}"]
   }
 }

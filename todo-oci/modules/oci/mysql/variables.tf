@@ -43,3 +43,14 @@ variable "is_highly_available" {
   type        = bool
   default     = false
 }
+
+variable "security_certificate_id" {
+  description = "OCI Certificates certificate OCID for BYOC; null keeps SYSTEM. Changing or clearing it restarts the DB system."
+  type        = string
+  default     = null
+
+  validation {
+    condition     = var.security_certificate_id == null ? true : can(regex("^ocid1\\.certificate\\.[A-Za-z0-9._-]+$", var.security_certificate_id))
+    error_message = "security_certificate_id must be null or an OCI Certificates certificate OCID, not PEM, a private key or a CA OCID."
+  }
+}

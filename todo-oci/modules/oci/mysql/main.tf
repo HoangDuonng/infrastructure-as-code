@@ -19,6 +19,13 @@ resource "oci_mysql_mysql_db_system" "this" {
   port                    = 3306
   port_x                  = 33060
 
+  # Changing certificate configuration restarts the DB system. Review the
+  # certificate identity, resource-principal access and maintenance window first.
+  secure_connections {
+    certificate_generation_type = var.security_certificate_id == null ? "SYSTEM" : "BYOC"
+    certificate_id              = var.security_certificate_id
+  }
+
   # Oracle recommends enabling automatic backups and retaining them on delete.
   backup_policy {
     is_enabled        = true

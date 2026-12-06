@@ -47,8 +47,9 @@ module "mysql" {
   environment    = var.environment
   subnet_id      = module.vcn.subnet_id
 
-  mysql_shape_name    = var.mysql_shape_name
-  admin_username      = var.mysql_admin_username
-  admin_password      = var.mysql_admin_password
-  is_highly_available = var.mysql_is_ha
+  mysql_shape_name        = var.mysql_shape_name
+  admin_username          = var.mysql_admin_username
+  admin_password          = var.mysql_admin_password
+  is_highly_available     = var.mysql_is_ha
+  security_certificate_id = var.mysql_security_certificate_id
 }

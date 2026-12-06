@@ -38,3 +38,8 @@ mysql_shape_name     = "MySQL.2"
 mysql_admin_username = "todouser"
 mysql_admin_password = "ReplaceWithYourPassword123!"
 mysql_is_ha          = false
+
+# Keep SYSTEM until certificate CA/SAN, DB resource-principal IAM and restart
+# maintenance are reviewed. Pass only a certificate OCID, never a private key.
+# Changing or clearing an approved BYOC OCID restarts the DB system.
+mysql_security_certificate_id = null

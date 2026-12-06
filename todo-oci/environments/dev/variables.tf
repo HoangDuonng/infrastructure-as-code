@@ -127,3 +127,9 @@ variable "mysql_is_ha" {
   type        = bool
   default     = false
 }
+
+variable "mysql_security_certificate_id" {
+  description = "Approved OCI Certificates certificate OCID for MySQL BYOC; null keeps SYSTEM. Changes require a DB restart maintenance gate."
+  type        = string
+  default     = null
+}

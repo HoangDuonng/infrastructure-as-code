@@ -65,11 +65,20 @@
         state: absent
       no_log: true
 
+    # The initial bootstrap can run before the Prometheus Operator installs its CRDs.
+    - name: Check whether the ServiceMonitor CRD is available
+      ansible.builtin.command: kubectl get crd servicemonitors.monitoring.coreos.com --ignore-not-found -o name
+      register: ingress_service_monitor_crd
+      changed_when: false
+      tags: [ingress]
+
     - name: 3. Deploy Nginx Ingress Controller (DaemonSet HostPort)
+      tags: [ingress]
       shell: |
         helm upgrade --install ingress-nginx ingress-nginx/ingress-nginx \
           --namespace ingress-nginx \
           --create-namespace \
+          --version 4.15.1 \
           --set controller.hostPort.enabled=true \
           --set controller.hostPort.ports.http=80 \
           --set controller.hostPort.ports.https=443 \
@@ -77,4 +86,8 @@
           --set controller.service.type=ClusterIP \
           --set controller.admissionWebhooks.enabled=false \
           --set controller.tolerations[0].operator=Exists \
-          --wait
+          --set controller.metrics.enabled=true \
+          --set controller.metrics.serviceMonitor.enabled={{ (ingress_service_monitor_crd.stdout | length > 0) | ternary('true', 'false') }} \
+          --set controller.metrics.serviceMonitor.additionalLabels.release=prometheus-monitoring \
+          --set controller.extraArgs.metrics-per-host=false \
+          --atomic --timeout 1800s --wait

@@ -31,8 +31,6 @@ Thumbs.db
 /secrets/
 .env
 docs/
-!todo-oci/docs/
-!todo-oci/docs/**
 vault.yml
 sa-key.json
 *.json

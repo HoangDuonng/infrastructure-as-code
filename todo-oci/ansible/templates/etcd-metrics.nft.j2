@@ -1,0 +1,11 @@
+# Managed by etcd-metrics.yml. Touch only this dedicated table, not Calico/kube-proxy.
+add table inet etcd_metrics_guard
+flush table inet etcd_metrics_guard
+table inet etcd_metrics_guard {
+    chain input {
+        type filter hook input priority -10; policy accept;
+        tcp dport 2381 iifname "lo" counter accept
+        tcp dport 2381 ip saddr { {{ vcn_cidr }}, {{ pod_network_cidr }} } counter accept
+        tcp dport 2381 counter reject with tcp reset
+    }
+}

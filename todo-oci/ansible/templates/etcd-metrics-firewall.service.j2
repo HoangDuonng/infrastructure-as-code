@@ -1,0 +1,13 @@
+[Unit]
+Description=Restrict etcd metrics to loopback and Kubernetes private networks
+After=systemd-modules-load.service
+Before=kubelet.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/sbin/nft -f /etc/nftables.d/etcd-metrics.nft
+ExecReload=/usr/sbin/nft -f /etc/nftables.d/etcd-metrics.nft
+
+[Install]
+WantedBy=multi-user.target

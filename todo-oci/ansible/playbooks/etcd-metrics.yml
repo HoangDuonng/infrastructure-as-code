@@ -1,0 +1,233 @@
+---
+# Standalone maintenance operation; deliberately not imported by site.yml.
+# Official references and the single-master interruption/rollback are in todo-oci/ETCD-METRICS.md.
+- name: Enable private etcd metrics with a dedicated network guard
+  hosts: masters
+  become: true
+  gather_facts: false
+  vars:
+    etcd_metrics_urls: "http://127.0.0.1:2381,http://{{ private_ip }}:2381"
+    etcd_metrics_flag: "--listen-metrics-urls={{ etcd_metrics_urls }}"
+    etcd_manifest_path: /etc/kubernetes/manifests/etcd.yaml
+    etcd_kubectl: [kubectl, --kubeconfig, /etc/kubernetes/admin.conf]
+  tasks:
+    - name: Require the approved single-master maintenance window
+      ansible.builtin.assert:
+        that:
+          - ansible_check_mode or (etcd_metrics_approved | default(false) | bool)
+          - groups['masters'] | length == 1
+          - private_ip != '127.0.0.1'
+          - vcn_cidr != '0.0.0.0/0'
+          - pod_network_cidr != '0.0.0.0/0'
+        fail_msg: Use --check first; live execution requires etcd_metrics_approved=true and UI readiness.
+
+    - name: Read kubeadm configuration without exposing credentials
+      ansible.builtin.command:
+        argv: "{{ etcd_kubectl + ['-n', 'kube-system', 'get', 'configmap', 'kubeadm-config', '-o', 'json'] }}"
+      check_mode: false
+      changed_when: false
+      register: etcd_kubeadm_read
+
+    - name: Locate the single etcd mirror pod for the snapshot
+      ansible.builtin.command:
+        argv: "{{ etcd_kubectl + ['-n', 'kube-system', 'get', 'pods', '-l', 'component=etcd', '-o', 'json'] }}"
+      check_mode: false
+      changed_when: false
+      register: etcd_pods_read
+
+    - name: Read the current static manifest
+      ansible.builtin.slurp:
+        src: "{{ etcd_manifest_path }}"
+      register: etcd_manifest_read
+
+    - name: Decode the existing configuration
+      ansible.builtin.set_fact:
+        etcd_original_configmap: "{{ etcd_kubeadm_read.stdout | from_json }}"
+        etcd_original_manifest: "{{ etcd_manifest_read.content | b64decode }}"
+
+    - name: Inspect the configuration shape
+      ansible.builtin.set_fact:
+        etcd_cluster_config: "{{ etcd_original_configmap.data.ClusterConfiguration | from_yaml }}"
+        etcd_manifest: "{{ etcd_original_manifest | from_yaml }}"
+        etcd_pods: "{{ (etcd_pods_read.stdout | from_json)['items'] }}"
+
+    - name: Reject unexpected control-plane configurations before changing anything
+      ansible.builtin.assert:
+        that:
+          - etcd_cluster_config.apiVersion == 'kubeadm.k8s.io/v1beta4'
+          - etcd_cluster_config.etcd.local.dataDir == '/var/lib/etcd'
+          - etcd_pods | length == 1
+          - etcd_manifest.spec.hostNetwork
+          - etcd_manifest.spec.containers | length == 1
+          - etcd_manifest.spec.containers[0].name == 'etcd'
+          - etcd_manifest.spec.containers[0].command | select('match', '^--listen-metrics-urls=') | list | length == 1
+          - (etcd_manifest.spec.containers[0].command | select('match', '^--listen-metrics-urls=') | first) in ['--listen-metrics-urls=http://127.0.0.1:2381', etcd_metrics_flag]
+          - etcd_cluster_config.etcd.local.extraArgs | default([]) is sequence
+
+    - name: Preserve all other kubeadm settings and arguments
+      ansible.builtin.set_fact:
+        etcd_updated_config: >-
+          {{ etcd_cluster_config | combine({'etcd': {'local': {'extraArgs':
+             (etcd_cluster_config.etcd.local.extraArgs | default([]) | rejectattr('name', 'equalto', 'listen-metrics-urls') | list)
+             + [{'name': 'listen-metrics-urls', 'value': etcd_metrics_urls}]
+          }}}, recursive=true) }}
+
+    - name: Identify whether etcd configuration needs an update
+      ansible.builtin.set_fact:
+        etcd_metrics_needs_update: "{{ etcd_updated_config != etcd_cluster_config or etcd_metrics_flag not in etcd_manifest.spec.containers[0].command }}"
+
+    - name: Validate the dedicated firewall transaction without applying it
+      ansible.builtin.command:
+        argv: [nft, --check, --file, '-']
+        stdin: "{{ lookup('ansible.builtin.template', '../templates/etcd-metrics.nft.j2') }}"
+      check_mode: false
+      changed_when: false
+
+    - name: Ensure the firewall configuration directory exists
+      ansible.builtin.file:
+        path: /etc/nftables.d
+        state: directory
+        owner: root
+        group: root
+        mode: '0755'
+
+    - name: Install rules scoped only to the etcd metrics port
+      ansible.builtin.template:
+        src: ../templates/etcd-metrics.nft.j2
+        dest: /etc/nftables.d/etcd-metrics.nft
+        owner: root
+        group: root
+        mode: '0600'
+      register: etcd_firewall_rules
+
+    - name: Install the persistent metrics firewall unit
+      ansible.builtin.template:
+        src: ../templates/etcd-metrics-firewall.service.j2
+        dest: /etc/systemd/system/etcd-metrics-firewall.service
+        owner: root
+        group: root
+        mode: '0644'
+      register: etcd_firewall_unit
+
+    - name: Activate the guard before opening the metrics listener
+      ansible.builtin.systemd:
+        name: etcd-metrics-firewall.service
+        daemon_reload: "{{ etcd_firewall_unit.changed }}"
+        enabled: true
+        state: "{{ 'restarted' if etcd_firewall_rules.changed or etcd_firewall_unit.changed else 'started' }}"
+      when: not ansible_check_mode
+
+    - name: Create a unique backup location outside the static manifest directory
+      ansible.builtin.set_fact:
+        etcd_metrics_backup: "/var/backups/etcd-metrics/{{ now(utc=true, fmt='%Y%m%dT%H%M%SZ') }}"
+      when: etcd_metrics_needs_update and not ansible_check_mode
+
+    - name: Back up configuration and a verified etcd snapshot before maintenance
+      when: etcd_metrics_needs_update and not ansible_check_mode
+      block:
+        - ansible.builtin.file:
+            path: "{{ etcd_metrics_backup }}"
+            state: directory
+            owner: root
+            group: root
+            mode: '0700'
+        - ansible.builtin.copy:
+            content: "{{ etcd_original_manifest }}"
+            dest: "{{ etcd_metrics_backup }}/etcd.yaml"
+            mode: '0600'
+        - ansible.builtin.copy:
+            content: "{{ etcd_original_configmap | to_nice_json }}"
+            dest: "{{ etcd_metrics_backup }}/kubeadm-config.json"
+            mode: '0600'
+        - name: Back up Kubernetes configuration and PKI on the master only
+          ansible.builtin.shell: |
+            set -eu
+            umask 077
+            tar -C /etc -czf {{ (etcd_metrics_backup + '/kubernetes.tgz') | quote }} kubernetes
+          no_log: true
+        - name: Save and verify the snapshot without logging its contents
+          ansible.builtin.shell: |
+            set -eu
+            container_snapshot=/var/lib/etcd/.metrics-prechange.db
+            test ! -e "$container_snapshot"
+            kubectl --kubeconfig /etc/kubernetes/admin.conf -n kube-system exec {{ etcd_pods[0].metadata.name | quote }} -- \
+              etcdctl --endpoints=https://127.0.0.1:2379 \
+              --cacert=/etc/kubernetes/pki/etcd/ca.crt \
+              --cert=/etc/kubernetes/pki/etcd/healthcheck-client.crt \
+              --key=/etc/kubernetes/pki/etcd/healthcheck-client.key \
+              snapshot save "$container_snapshot"
+            kubectl --kubeconfig /etc/kubernetes/admin.conf -n kube-system exec {{ etcd_pods[0].metadata.name | quote }} -- \
+              etcdutl snapshot status "$container_snapshot" --write-out=json
+            mv "$container_snapshot" {{ (etcd_metrics_backup + '/snapshot.db') | quote }}
+            chmod 0600 {{ (etcd_metrics_backup + '/snapshot.db') | quote }}
+          no_log: true
+
+    - name: Persist and apply the metrics-only configuration
+      when: etcd_metrics_needs_update
+      block:
+        - name: Preserve the override for subsequent kubeadm upgrades
+          ansible.builtin.command:
+            argv: "{{ etcd_kubectl + ['-n', 'kube-system', 'patch', 'configmap', 'kubeadm-config', '--type=merge', '--patch-file=/dev/stdin'] }}"
+            stdin: "{{ {'data': {'ClusterConfiguration': etcd_updated_config | to_nice_yaml}} | to_json }}"
+          when: not ansible_check_mode
+
+        - name: Change only the metrics listener and retain loopback probes
+          ansible.builtin.replace:
+            path: "{{ etcd_manifest_path }}"
+            regexp: '^(\s*-\s*--listen-metrics-urls=).+$'
+            replace: '\g<1>{{ etcd_metrics_urls }}'
+
+        - name: Wait for the new private listener after the static pod restart
+          ansible.builtin.uri:
+            url: "http://{{ private_ip }}:2381/readyz"
+            use_proxy: false
+            return_content: true
+            timeout: 5
+          register: etcd_private_ready
+          until: etcd_private_ready.status | default(0) == 200
+          retries: 60
+          delay: 2
+          when: not ansible_check_mode
+
+        - name: Wait for the Kubernetes API to recover
+          ansible.builtin.command:
+            argv: "{{ etcd_kubectl + ['--request-timeout=5s', 'get', '--raw', '/readyz'] }}"
+          register: etcd_api_ready
+          until: etcd_api_ready.rc == 0 and etcd_api_ready.stdout == 'ok'
+          retries: 60
+          delay: 2
+          changed_when: false
+          when: not ansible_check_mode
+
+      rescue:
+        - name: Restore the original manifest without restoring any cluster data
+          ansible.builtin.copy:
+            content: "{{ etcd_original_manifest }}"
+            dest: "{{ etcd_manifest_path }}"
+            owner: root
+            group: root
+            mode: '0600'
+
+        - name: Wait for the API after reverting the listener
+          ansible.builtin.command:
+            argv: "{{ etcd_kubectl + ['--request-timeout=5s', 'get', '--raw', '/readyz'] }}"
+          register: etcd_rollback_ready
+          until: etcd_rollback_ready.rc == 0 and etcd_rollback_ready.stdout == 'ok'
+          retries: 60
+          delay: 2
+          changed_when: false
+
+        - name: Revert the stored kubeadm configuration
+          ansible.builtin.command:
+            argv: "{{ etcd_kubectl + ['-n', 'kube-system', 'patch', 'configmap', 'kubeadm-config', '--type=merge', '--patch-file=/dev/stdin'] }}"
+            stdin: "{{ {'data': {'ClusterConfiguration': etcd_original_configmap.data.ClusterConfiguration}} | to_json }}"
+
+        - ansible.builtin.fail:
+            msg: Metrics update failed and the listener/configuration were reverted. Keep the port guard and backups; inspect evidence before retrying. No data restore was attempted.
+
+    - name: Report the limited scope and remaining verification
+      ansible.builtin.debug:
+        msg:
+          - "Metrics listener: {{ etcd_metrics_urls }}; client/peer/data settings unchanged."
+          - "Backup: {{ etcd_metrics_backup | default('no new backup needed in check/no-op mode') }}"
+          - Verify Prometheus target and etcd metrics for three fresh scrapes, public-port rejection, API/workloads/RAM; do not start baseline automatically.

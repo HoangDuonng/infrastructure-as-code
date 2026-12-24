@@ -1,0 +1,108 @@
+apiVersion: gateway.networking.k8s.io/v1
+kind: Gateway
+metadata:
+  name: gateway
+  namespace: nginx-gateway
+spec:
+  gatewayClassName: nginx
+  listeners:
+    - name: http
+      protocol: HTTP
+      port: 80
+      allowedRoutes:
+        namespaces:
+          from: All
+{% for ui in gateway_uis %}
+    - name: {{ ui.name }}
+      hostname: {{ ui.hostname }}
+      protocol: HTTPS
+      port: 443
+      allowedRoutes:
+        namespaces:
+          from: Selector
+          selector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ ui.namespace }}
+      tls:
+        mode: Terminate
+        certificateRefs:
+          - name: {{ ui.name }}-gateway-tls
+            namespace: {{ ui.namespace }}
+{% endfor %}
+{% for ui in gateway_uis %}
+{% if ui.issuer == 'gateway-selfsigned' %}
+---
+apiVersion: cert-manager.io/v1
+kind: Issuer
+metadata:
+  name: {{ ui.issuer }}
+  namespace: {{ ui.namespace }}
+spec:
+  selfSigned: {}
+{% endif %}
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: {{ ui.name }}-gateway-tls
+  namespace: {{ ui.namespace }}
+spec:
+  secretName: {{ ui.name }}-gateway-tls
+  dnsNames: [{{ ui.hostname }}]
+{% if ui.issuer == 'gateway-selfsigned' %}
+  commonName: {{ ui.hostname }}
+{% endif %}
+  issuerRef:
+    name: {{ ui.issuer }}
+    kind: Issuer
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: ReferenceGrant
+metadata:
+  name: {{ ui.name }}-gateway-tls
+  namespace: {{ ui.namespace }}
+spec:
+  from:
+    - group: gateway.networking.k8s.io
+      kind: Gateway
+      namespace: nginx-gateway
+  to:
+    - group: ""
+      kind: Secret
+      name: {{ ui.name }}-gateway-tls
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: {{ ui.name }}-gateway
+  namespace: {{ ui.namespace }}
+spec:
+  parentRefs:
+    - name: gateway
+      namespace: nginx-gateway
+      sectionName: {{ ui.name }}
+  hostnames: [{{ ui.hostname }}]
+  rules:
+    - backendRefs:
+        - name: {{ ui.service }}
+          port: 80
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: {{ ui.name }}-https-redirect
+  namespace: {{ ui.namespace }}
+spec:
+  parentRefs:
+    - name: gateway
+      namespace: nginx-gateway
+      sectionName: http
+  hostnames: [{{ ui.hostname }}]
+  rules:
+    - filters:
+        - type: RequestRedirect
+          requestRedirect:
+            scheme: https
+            port: 443
+            statusCode: 308
+{% endfor %}

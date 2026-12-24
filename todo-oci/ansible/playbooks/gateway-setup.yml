@@ -1,0 +1,57 @@
+---
+- name: Configure OCI Gateway API entrypoints
+  hosts: masters
+  remote_user: ubuntu
+  become: false
+  vars:
+    gateway_uis:
+      - name: argocd
+        namespace: argocd
+        hostname: "argocd.{{ master_public_ip }}.sslip.io"
+        service: argocd-server
+        issuer: gateway-selfsigned
+      - name: grafana
+        namespace: monitoring
+        hostname: "grafana.{{ master_public_ip }}.sslip.io"
+        service: prometheus-monitoring-grafana
+        issuer: gateway-selfsigned
+      - name: rancher
+        namespace: cattle-system
+        hostname: "{{ rancher_hostname }}"
+        service: rancher
+        issuer: rancher
+  tasks:
+    - name: Install Gateway API v1.7.0 Standard CRDs
+      ansible.builtin.command: >-
+        kubectl apply --server-side -f
+        https://github.com/kubernetes-sigs/gateway-api/releases/download/v1.7.0/standard-install.yaml
+      tags: [gateway-crds]
+
+    - name: Wait for the Gateway API kinds used by this playbook
+      ansible.builtin.command: >-
+        kubectl wait --for=condition=Established --timeout=120s
+        crd/gatewayclasses.gateway.networking.k8s.io
+        crd/gateways.gateway.networking.k8s.io
+        crd/httproutes.gateway.networking.k8s.io
+        crd/referencegrants.gateway.networking.k8s.io
+      changed_when: false
+      tags: [gateway-crds]
+
+    - name: Ensure gateway and Grafana namespaces exist
+      ansible.builtin.shell: kubectl create namespace {{ item }} --dry-run=client -o yaml | kubectl apply -f -
+      loop: [nginx-gateway, monitoring]
+      tags: [gateway-routes]
+
+    - name: Apply shared Gateway, management UI routes and certificates
+      ansible.builtin.command: kubectl apply --server-side -f -
+      args:
+        stdin: "{{ lookup('ansible.builtin.template', '../templates/gateway-resources.yml.j2') }}"
+      tags: [gateway-routes]
+
+    - name: Verify management TLS certificates are ready
+      ansible.builtin.command: >-
+        kubectl -n {{ item.namespace }} wait --for=condition=Ready
+        certificate/{{ item.name }}-gateway-tls --timeout=180s
+      loop: "{{ gateway_uis }}"
+      changed_when: false
+      tags: [gateway-routes]

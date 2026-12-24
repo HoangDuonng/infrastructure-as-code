@@ -37,6 +37,21 @@
       changed_when: false
       tags: [gateway-crds]
 
+    - name: Check whether Prometheus Operator is installed
+      ansible.builtin.command: kubectl get crd servicemonitors.monitoring.coreos.com --ignore-not-found -o name
+      register: gateway_service_monitor_crd
+      changed_when: false
+      when: gateway_bootstrap | default(false) | bool
+
+    - name: Install pinned NGF release for site bootstrap
+      ansible.builtin.command: >-
+        helm upgrade --install nginx-gateway-fabric oci://ghcr.io/nginx/charts/nginx-gateway-fabric
+        --version 2.9.2 --namespace nginx-gateway --create-namespace
+        -f https://raw.githubusercontent.com/HoangDuonng/todo-gitops-config/ca7b78133073e39c8c35776d6b25b304f4294b25/platform/nginx-gateway-fabric/values.yaml
+        --set nginx.serviceMonitor.enable={{ 'true' if gateway_service_monitor_crd.stdout else 'false' }}
+        --wait --timeout 5m
+      when: gateway_bootstrap | default(false) | bool
+
     - name: Ensure gateway and Grafana namespaces exist
       ansible.builtin.shell: kubectl create namespace {{ item }} --dry-run=client -o yaml | kubectl apply -f -
       loop: [nginx-gateway, monitoring]

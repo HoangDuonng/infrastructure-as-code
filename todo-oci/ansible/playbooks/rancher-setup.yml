@@ -1,5 +1,5 @@
 ---
-- name: Deploy Cert-Manager, Rancher UI, and Nginx Ingress Controller
+- name: Deploy Cert-Manager and Rancher UI
   hosts: masters
   remote_user: ubuntu
   become: false
@@ -17,7 +17,6 @@
       shell: |
         helm repo add jetstack https://charts.jetstack.io
         helm repo add rancher-stable https://releases.rancher.com/server-charts/stable
-        helm repo add ingress-nginx https://kubernetes.github.io/ingress-nginx
         helm repo update
 
     - name: 1. Deploy Cert-Manager
@@ -53,7 +52,7 @@
           --set hostname={{ rancher_hostname }} \
           --values /tmp/rancher-bootstrap-values.yaml \
           --set replicas=1 \
-          --set ingress.ingressClassName=nginx \
+          --set networkExposure.type=none \
           --set ingress.tls.source=rancher \
           --version "{{ rancher_version }}" \
           --wait
@@ -64,30 +63,3 @@
         path: /tmp/rancher-bootstrap-values.yaml
         state: absent
       no_log: true
-
-    # The initial bootstrap can run before the Prometheus Operator installs its CRDs.
-    - name: Check whether the ServiceMonitor CRD is available
-      ansible.builtin.command: kubectl get crd servicemonitors.monitoring.coreos.com --ignore-not-found -o name
-      register: ingress_service_monitor_crd
-      changed_when: false
-      tags: [ingress]
-
-    - name: 3. Deploy Nginx Ingress Controller (DaemonSet HostPort)
-      tags: [ingress]
-      shell: |
-        helm upgrade --install ingress-nginx ingress-nginx/ingress-nginx \
-          --namespace ingress-nginx \
-          --create-namespace \
-          --version 4.15.1 \
-          --set controller.hostPort.enabled=true \
-          --set controller.hostPort.ports.http=80 \
-          --set controller.hostPort.ports.https=443 \
-          --set controller.kind=DaemonSet \
-          --set controller.service.type=ClusterIP \
-          --set controller.admissionWebhooks.enabled=false \
-          --set controller.tolerations[0].operator=Exists \
-          --set controller.metrics.enabled=true \
-          --set controller.metrics.serviceMonitor.enabled={{ (ingress_service_monitor_crd.stdout | length > 0) | ternary('true', 'false') }} \
-          --set controller.metrics.serviceMonitor.additionalLabels.release=prometheus-monitoring \
-          --set controller.extraArgs.metrics-per-host=false \
-          --atomic --timeout 1800s --wait
